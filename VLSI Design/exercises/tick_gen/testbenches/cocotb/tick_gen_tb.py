@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Simon Dorrer
+# SPDX-License-Identifier: Apache-2.0
+# Description: Self-checking cocotb testbench for tick_gen.
+
 import os
 from pathlib import Path
 
@@ -9,7 +13,6 @@ from cocotb_tools.runner import get_results, get_runner
 DIV = 5  # passed to the DUT as parameter in the runner below
 
 
-# Initial
 async def start_up(dut):
     """Start a 50 MHz clock and reset the DUT for two cycles."""
     cocotb.start_soon(Clock(dut.clk_i, 20, "ns").start())
@@ -19,9 +22,27 @@ async def start_up(dut):
     await FallingEdge(dut.clk_i)
     dut.rst_ni.value = 1
 
+
 @cocotb.test()
 async def test_no_tick_when_disabled(dut):
-    
+    """tick_o stays low while en_i is low."""
+    await start_up(dut)
+    for _ in range(3 * DIV):
+        await FallingEdge(dut.clk_i)
+        assert dut.tick_o.value == 0, "tick while disabled"
+
+
+@cocotb.test()
+async def test_tick_every_div_cycles(dut):
+    """tick_o is high for one cycle every DIV cycles."""
+    await start_up(dut)
+    dut.en_i.value = 1
+    for cycle in range(1, 4 * DIV + 1):
+        await FallingEdge(dut.clk_i)
+        expected = 1 if cycle % DIV == 0 else 0
+        assert dut.tick_o.value == expected, \
+            f"cycle {cycle}: expected {expected}, got {dut.tick_o.value}"
+
 
 def tick_gen_runner():
     sim = os.getenv("SIM", "icarus")
@@ -39,16 +60,14 @@ def tick_gen_runner():
     results_xml = runner.test(
         hdl_toplevel="tick_gen",
         test_module="tick_gen_tb",
-        waves=True
+        waves=True,
     )
 
+    # A failing test leaves the exit status at 0, so check the results
     num_tests, num_failed = get_results(results_xml)
     if num_failed:
         raise SystemExit(
-            f"FALE: {num_failed} of {num_tests} tests failed"
-        )
-
-
+            f"FAIL: {num_failed} of {num_tests} tests failed")
 
 
 if __name__ == "__main__":
